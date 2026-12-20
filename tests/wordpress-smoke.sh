@@ -37,9 +37,15 @@ SQL
 "${wp[@]}" config set WP_HTTP_BLOCK_EXTERNAL true --raw
 "${wp[@]}" config set DISABLE_WP_CRON true --raw
 "${wp[@]}" config set WP_ENVIRONMENT_TYPE local
+# Use distinct per-run signing keys rather than relying on generated fallbacks.
+for key in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
+  "${wp[@]}" config set "$key" "$(openssl rand -hex 48)" --quiet
+done
 "${wp[@]}" core install --url="$url" --title='Disposable test' --admin_user=fixture-admin \
   --admin_password="$admin_password" --admin_email=fixture@example.invalid --skip-email
 "${wp[@]}" core is-installed
+[[ "$("${wp[@]}" option get siteurl)" == "$url" ]]
+[[ "$("${wp[@]}" option get home)" == "$url" ]]
 printf 'WordPress version: %s\n' "$("${wp[@]}" core version)"
 php --version | head -n 1
 mysql --version
@@ -61,19 +67,24 @@ for attempt in {1..20}; do
   if "${http[@]}" "$url/wp-login.php" -o /dev/null 2>/dev/null; then ready=true; break; fi
   sleep 1
 done
-[[ "$ready" == true ]]
+if [[ "$ready" != true ]]; then printf "FAIL: localhost login page unavailable\\n" >&2; exit 1; fi
+printf "PASS: localhost login page ready\\n"
 jar="$work/cookies.txt"
 "${http[@]}" --cookie-jar "$jar" "$url/wp-login.php" -o /dev/null
-"${http[@]}" --cookie "$jar" --cookie-jar "$jar" \
+login_status="$("${http[@]}" --cookie "$jar" --cookie-jar "$jar" --write-out '%{http_code}' \
   --data-urlencode 'log=fixture-admin' --data-urlencode "pwd=$admin_password" \
   --data-urlencode "redirect_to=$url/wp-admin/" --data-urlencode 'testcookie=1' \
-  "$url/wp-login.php" -o /dev/null
+  --data-urlencode 'wp-submit=Log In' "$url/wp-login.php" -o "$work/login.html")"
+printf 'Login HTTP status: %s\\n' "$login_status"
+if ! grep -q wordpress_logged_in_ "$jar"; then printf "FAIL: synthetic login did not issue expected cookie\\n" >&2; exit 1; fi
+printf "PASS: synthetic administrator logged in\\n"
 status="$("${http[@]}" --cookie "$jar" --output "$work/report.html" --write-out '%{http_code}' \
   "$url/wp-admin/tools.php?page=wp-security-audit-toolkit")"
-[[ "$status" == 200 ]]
-grep -Fq '<h1>WP Security Audit Toolkit</h1>' "$work/report.html"
+printf 'Report HTTP status: %s\\n' "$status"
+if [[ "$status" != 200 ]]; then printf "FAIL: report HTTP status was not 200\\n" >&2; exit 1; fi
+if ! grep -Fq '<h1>WP Security Audit Toolkit</h1>' "$work/report.html"; then printf "FAIL: report heading absent\\n" >&2; exit 1; fi
 for label in 'Admin HTTPS policy' 'Public registration' 'Registration default role' 'Automatic updater policy' 'Dashboard file modification policy'; do
-  grep -Fq "<th scope=\"row\">$label</th>" "$work/report.html"
+  if ! grep -Fq "<th scope=\"row\">$label</th>" "$work/report.html"; then printf 'FAIL: expected finding absent: %s\\n' "$label" >&2; exit 1; fi
 done
 printf 'PASS: authenticated admin page rendered all five findings over localhost\n'
 
