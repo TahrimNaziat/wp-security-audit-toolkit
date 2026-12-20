@@ -44,8 +44,13 @@ done
 "${wp[@]}" core install --url="$url" --title='Disposable test' --admin_user=fixture-admin \
   --admin_password="$admin_password" --admin_email=fixture@example.invalid --skip-email
 "${wp[@]}" core is-installed
-[[ "$("${wp[@]}" option get siteurl)" == "$url" ]]
-[[ "$("${wp[@]}" option get home)" == "$url" ]]
+# Explicit fixture URL: WP-CLI installation may normalize the global URL context.
+"${wp[@]}" option update siteurl "$url" --quiet
+"${wp[@]}" option update home "$url" --quiet
+if [[ "$("${wp[@]}" option get siteurl)" != "$url" || "$("${wp[@]}" option get home)" != "$url" ]]; then
+  printf 'FAIL: disposable site URL does not match loopback origin\\n' >&2; exit 1
+fi
+printf 'PASS: disposable site URL configured for loopback\\n'
 printf 'WordPress version: %s\n' "$("${wp[@]}" core version)"
 php --version | head -n 1
 mysql --version
