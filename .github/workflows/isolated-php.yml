@@ -1,0 +1,47 @@
+name: Isolated PHP tests
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-php-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Report PHP version and lint
+        run: |
+          php --version
+          php -l wp-security-audit-toolkit.php
+          php -l security-checks.php
+          php -l tests/security-checks.php
+          php -l tests/admin-preview.php
+      - name: Run synthetic fixtures
+        run: |
+          php tests/security-checks.php
+          php tests/admin-preview.php
+
+  wordpress-smoke:
+    needs: test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install and smoke-test disposable WordPress
+        run: bash tests/wordpress-smoke.sh
